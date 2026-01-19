@@ -1,0 +1,244 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: go-micro-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../services/auth/migrations/000001_create_users_table.up.sql:/docker-entrypoint-initdb.d/001_create_users.sql:ro
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - go-micro-network
+
+  auth-service:
+    build:
+      context: ..
+      dockerfile: deployments/docker/auth.Dockerfile
+    container_name: go-micro-auth
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVICE_PORT}
+      GRPC_HOST: 0.0.0.0
+      GRPC_PORT: ${AUTH_GRPC_PORT}
+      DB_HOST: postgres
+      DB_PORT: ${POSTGRES_PORT}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      DB_SSL_MODE: disable
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:${RABBITMQ_PORT}/
+      LOG_LEVEL: ${LOG_LEVEL}
+      LOG_FORMAT: ${LOG_FORMAT}
+    ports:
+      - "${AUTH_PORT}:${SERVICE_PORT}"
+      - "${AUTH_GRPC_PORT}:50051"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/server", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - go-micro-network
+
+  gateway-service:
+    build:
+      context: ..
+      dockerfile: deployments/docker/gateway.Dockerfile
+    container_name: go-micro-gateway
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVICE_PORT}
+      AUTH_SERVICE_GRPC_ADDR: auth-service:${AUTH_GRPC_PORT}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:${RABBITMQ_PORT}/
+      LOG_LEVEL: ${LOG_LEVEL}
+      LOG_FORMAT: ${LOG_FORMAT}
+    ports:
+      - "${GATEWAY_PORT}:${SERVICE_PORT}"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/server", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - go-micro-network
+
+  frontend-service:
+    build:
+      context: ..
+      dockerfile: deployments/docker/frontend.Dockerfile
+    container_name: go-micro-frontend
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVICE_PORT}
+      GATEWAY_URL: http://localhost:${GATEWAY_PORT}
+      LOG_LEVEL: ${LOG_LEVEL}
+      LOG_FORMAT: ${LOG_FORMAT}
+    ports:
+      - "${FRONTEND_PORT}:${SERVICE_PORT}"
+    depends_on:
+      gateway-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/server", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - go-micro-network
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: go-micro-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "${RABBITMQ_PORT}:5672"
+      - "${RABBITMQ_MGMT_PORT}:15672"
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - go-micro-network
+
+  mongo:
+    image: mongo:7.0
+    container_name: go-micro-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: logs
+    volumes:
+      - mongo_data:/data/db
+    ports:
+      - "${MONGO_PORT}:27017"
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - go-micro-network
+  
+  logger-service:
+    build:
+      context: ..
+      dockerfile: deployments/docker/logger.Dockerfile
+    container_name: go-micro-logger
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVICE_PORT}
+      MONGO_URI: mongodb://mongo:${MONGO_PORT}
+      MONGO_DATABASE: ${MONGO_DATABASE}
+      MONGO_COLLECTION: ${MONGO_COLLECTION}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:${RABBITMQ_PORT}/
+      LOG_LEVEL: ${LOG_LEVEL}
+      LOG_FORMAT: ${LOG_FORMAT}
+    ports:
+      - "${LOGGER_PORT}:${SERVICE_PORT}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/server", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - go-micro-network
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    container_name: go-micro-mailhog
+    restart: unless-stopped
+    ports:
+      - "${MAIL_PORT}:1025"
+      - "${MAIL_UI_PORT}:8025"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "1025"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+    networks:
+      - go-micro-network
+
+  mail-service:
+    build:
+      context: ..
+      dockerfile: deployments/docker/mail.Dockerfile
+    container_name: go-micro-mail
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVICE_PORT}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:${RABBITMQ_PORT}/
+      LOG_LEVEL: ${LOG_LEVEL}
+      LOG_FORMAT: ${LOG_FORMAT}
+    ports:
+      - "${MAIL_SVC_PORT}:${SERVICE_PORT}"
+    depends_on:
+      mailhog:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/server", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - go-micro-network
+
+volumes:
+  postgres_data:
+    driver: local
+  mongo_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+
+networks:
+  go-micro-network:
+    driver: bridge

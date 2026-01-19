@@ -1,0 +1,104 @@
+syntax = "proto3";
+
+package auth.v1;
+
+option go_package = "github.com/naruneph/go-micro/api/auth/v1;authv1";
+
+import "google/protobuf/timestamp.proto";
+
+// AuthService provides authentication operations
+service AuthService {
+  // Authenticate validates user credentials and returns user info
+  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse);
+
+  // GetUser retrieves a user by ID
+  rpc GetUser(GetUserRequest) returns (UserResponse);
+
+  // GetUserByEmail retrieves a user by email
+  rpc GetUserByEmail(GetUserByEmailRequest) returns (UserResponse);
+
+  // CreateUser creates a new user
+  rpc CreateUser(CreateUserRequest) returns (UserResponse);
+
+  // UpdateUser updates an existing user
+  rpc UpdateUser(UpdateUserRequest) returns (UserResponse);
+
+  // DeleteUser deletes a user by ID
+  rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
+
+  // ListUsers retrieves all users
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+}
+
+// User represents a user entity
+message User {
+  int64 id = 1;
+  string email = 2;
+  string first_name = 3;
+  string last_name = 4;
+  bool active = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+// AuthenticateRequest contains login credentials
+message AuthenticateRequest {
+  string email = 1;
+  string password = 2;
+}
+
+// AuthenticateResponse contains the authentication result
+message AuthenticateResponse {
+  bool success = 1;
+  string message = 2;
+  User user = 3;
+}
+
+// GetUserRequest contains user ID
+message GetUserRequest {
+  int64 id = 1;
+}
+
+// GetUserByEmailRequest contains user email
+message GetUserByEmailRequest {
+  string email = 1;
+}
+
+// UserResponse contains a single user
+message UserResponse {
+  User user = 1;
+}
+
+// CreateUserRequest contains new user data
+message CreateUserRequest {
+  string email = 1;
+  string first_name = 2;
+  string last_name = 3;
+  string password = 4;
+}
+
+// UpdateUserRequest contains user update data
+message UpdateUserRequest {
+  int64 id = 1;
+  optional string first_name = 2;
+  optional string last_name = 3;
+  optional bool active = 4;
+}
+
+// DeleteUserRequest contains user ID to delete
+message DeleteUserRequest {
+  int64 id = 1;
+}
+
+// DeleteUserResponse confirms deletion
+message DeleteUserResponse {
+  bool success = 1;
+}
+
+// ListUsersRequest is empty for now (pagination can be added later)
+message ListUsersRequest {}
+
+// ListUsersResponse contains list of users
+message ListUsersResponse {
+  repeated User users = 1;
+}
